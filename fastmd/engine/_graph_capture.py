@@ -35,6 +35,11 @@ def capture_graph(graph: torch.cuda.CUDAGraph, *, pool=None, stream=None, check_
     derived projection caches it read alive and, with ``check_replay``, checks
     their source weights before each replay
     (``fastmd.engine.cache_provenance.capture_retention``)."""
+    # torch.cuda.graph.__exit__ calls capture_end before exiting its stream
+    # context. If capture_end raises, that context never restores the caller's
+    # stream. Always restore it ourselves, including capture_begin failures:
+    # warmup rollback and an eager fallback must run on their original stream.
+    previous_stream = torch.cuda.current_stream()
     collecting = gc.isenabled()
     gc.disable()
     try:
@@ -43,5 +48,8 @@ def capture_graph(graph: torch.cuda.CUDAGraph, *, pool=None, stream=None, check_
         ):
             yield
     finally:
-        if collecting:
-            gc.enable()
+        try:
+            torch.cuda.set_stream(previous_stream)
+        finally:
+            if collecting:
+                gc.enable()

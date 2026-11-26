@@ -9,5 +9,7 @@ dist/
 *.traj
 *.log
 /checkpoint/
-/docs/
+/docs/*
+!/docs/neb.md
+!/docs/neb_extra_models.md
 /benchmarks/

@@ -436,6 +436,9 @@ class MACEAdapter:
                 raise RuntimeError("cuEquivariance kernels run on CUDA only")
             import cuequivariance_torch  # noqa: F401  (the kernels; ImportError: not installed)
             from mace.cli.convert_e3nn_cueq import run
+            from fastmd.adapters.cueq_stream import ensure_cueq_stream_bridge
+
+            self.cueq_stream_bridge = ensure_cueq_stream_bridge()
 
             default_dtype = torch.get_default_dtype()
             try:

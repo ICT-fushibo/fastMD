@@ -3,6 +3,8 @@ from importlib import import_module
 
 __version__ = "0.1.0"
 _EXPORTS = {
+    "NEBOptimizer": ("fastmd.interfaces.neb", "NEBOptimizer"),
+    "NEBResult": ("fastmd.interfaces.neb", "NEBResult"),
     "MatRIS": ("fastmd.models.matris", "MatRIS"),
     "ReplicaMolecularDynamics": ("fastmd.interfaces.replica_md", "ReplicaMolecularDynamics"),
     "MultiSystemMolecularDynamics": ("fastmd.interfaces.multi_system_md", "MultiSystemMolecularDynamics"),

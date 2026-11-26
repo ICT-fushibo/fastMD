@@ -65,6 +65,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
+from fastmd.adapters.neb import NEBPrivateCopy
 from fastmd.adapters.patches import PatchRecord, apply_patches, revert_patches
 from fastmd.adapters.protocol import (
     CapacityStep, CaptureContract, GraphBatch, KernelChoice, PaddingRule, TopologySpec,
@@ -228,11 +229,14 @@ def load_sevennet(model, *, model_path: str | None = None, device: str | None = 
 
 
 class _FixedModalInput(torch.nn.Module):
-    """Upstream's fixed scalar modality, allocated once outside CUDA capture."""
+    """One fixed modality, broadcast without scalar CUDA indexing or host sync."""
 
     def __init__(self, index: int) -> None:
         super().__init__()
-        self.register_buffer("index", torch.tensor(index, dtype=torch.int64))
+        # A zero-dimensional CUDA index invokes _local_scalar_dense in
+        # upstream ModalWiseRescale. A length-one index broadcasts the same
+        # fidelity to all atoms entirely on the device, including MD/relax.
+        self.register_buffer("index", torch.tensor([index], dtype=torch.int64))
 
     def forward(self, data):
         from sevenn import _keys as key
@@ -395,6 +399,10 @@ class SevenNetAdapter:
         self._dtype = next(module.parameters()).dtype
         self._types = torch.tensor(sorted(int(z) for z in module.type_map), dtype=torch.int64)
         self._patches = list(pins) + self._onehot_patch(module)
+        if self._fused:
+            from fastmd.adapters.cueq_stream import ensure_cueq_stream_bridge
+
+            self.cueq_stream_bridge = ensure_cueq_stream_bridge()
 
     def _onehot_patch(self, module) -> list:
         """The one-hot table of ``module`` on its device: ``_atomic_numbers_to_onehot`` then indexes it in
@@ -525,6 +533,14 @@ class SevenNetAdapter:
         checkpoints use the same fixed modality for every atom in the union."""
         return "union"
 
+    def neb_adapter(self):
+        """Use a private module for NEB's capture-safe modality index."""
+        result = _NEBSevenNetAdapter.from_adapter(self)
+        modal = result.module._modules.get("modal_input_prepare")
+        if isinstance(modal, _FixedModalInput):
+            modal.index = modal.index.reshape(1)
+        return result
+
     def edge_shift_input(self) -> bool:
         """True: :meth:`node_energy` takes the engine's per-edge shifts (SevenNet reads edge vectors only)."""
         return True
@@ -599,4 +615,8 @@ class SevenNetAdapter:
     def close(self) -> None:
         """Revert the one-hot patch (the module copies its table per call again); idempotent."""
         revert_patches(self._patches)
+
+
+class _NEBSevenNetAdapter(NEBPrivateCopy, SevenNetAdapter):
+    pass
 

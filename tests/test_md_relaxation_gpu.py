@@ -188,11 +188,18 @@ class RelaxationLifetimeTest(unittest.TestCase):
             if enabled:
                 gc.enable()
 
-    def test_ase_optimizer_closes_its_log_on_success_and_failure(self):
+    def test_ase_optimizer_closes_its_resources_on_success_and_failure(self):
         for fail in (False, True):
             closed = []
 
             class TrackedFIRE(FIRE):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    # ASE 3.29's Log opens/closes a path on each write and has
+                    # no .closed attribute. Track a context-owned handle too,
+                    # so this still detects a missing optimizer __exit__.
+                    self.context_file = self.closelater(tempfile.TemporaryFile(mode='w+'))
+
                 def run(self, *args, **kwargs):
                     if fail:
                         raise RuntimeError("relaxation failed")
@@ -200,7 +207,7 @@ class RelaxationLifetimeTest(unittest.TestCase):
 
                 def __exit__(self, exc_type, exc, traceback):
                     result = super().__exit__(exc_type, exc, traceback)
-                    closed.append(self.logfile.closed)
+                    closed.append(self.context_file.closed and getattr(self.logfile, 'closed', True))
                     return result
 
             optimizer = object.__new__(StructOptimizer)

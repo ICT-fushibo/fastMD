@@ -31,6 +31,8 @@ import threading
 import torch
 from torch import Tensor
 
+from fastmd.adapters.neb import NEBPrivateCopy
+
 from fastmd.adapters.protocol import CapacityStep, CaptureContract, GraphBatch, KernelChoice, PaddingRule, TopologySpec
 
 
@@ -434,6 +436,10 @@ class NequIPAdapter:
     def isolated_atom_policy(self):
         return "model"
 
+    def neb_adapter(self):
+        """Keep the audited batching declaration private to NEB."""
+        return _NEBNequIPAdapter.from_adapter(self)
+
     def reference_energies(self):
         return None
 
@@ -464,3 +470,8 @@ class NequIPAdapter:
 
     def close(self):
         """No upstream patches or external resources to release."""
+
+
+class _NEBNequIPAdapter(NEBPrivateCopy, NequIPAdapter):
+    def system_batching(self):
+        return "union" if self.fixed_shape and self.padding_validation is not None else None

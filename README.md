@@ -1,10 +1,11 @@
 # FastMD
 
 Single-device molecular simulation with machine-learned interatomic potentials.
-Use one model interface for ASE calculations, structure relaxation, and molecular dynamics, with CPU execution
+Use one model interface for ASE calculations, structure relaxation, molecular dynamics, and GPU NEB, with CPU execution
 or GPU-resident integrators and CUDA Graphs.
 
 [Installation](#installation) · [Quick start](#quick-start) · [Relaxation](#structure-relaxation) ·
+[NEB](#nudged-elastic-band) · [Model packages](model-packages/README.md) ·
 [Models](#supported-models) · [Benchmarks](#s01-benchmark-results) · [Development](#development)
 
 ## Installation
@@ -30,7 +31,7 @@ CUDA, or `.[mace]` for MACE on CPU. Prepare a PyTorch build compatible with your
 - MACE and SevenNet use e3nn with `optimization_profile="generic"`. Their `topology` profiles can use
   cuEquivariance; the CUDA 13 extras are `.[gpu-graph,mace,cueq-cu13]` (substitute `sevennet` as needed).
   Keep MACE and SevenNet in separate environments because their e3nn requirements differ.
-- Legacy eSEN needs its own environment and local weights; follow the [eSEN guide](docs/esen.md).
+- Legacy eSEN needs its own environment and local weights; follow the [environment guide](model-packages/qiwu/INSTALL.md).
   There is no `esen` extra. Experimental M3GNet uses `.[m3gnet]`.
 - [pyproject.toml](pyproject.toml) defines installation dependencies. The `requirements-*.txt` files record
   upstream test environments, including platform-specific hashes; they are not complete dependency lockfiles.
@@ -131,6 +132,34 @@ More examples and configuration details:
 - [Batch GPU relaxation](examples/README.md#batch-gpu-relaxation)
 - [GPU eligibility, trajectories, and execution policies](examples/README.md#relaxation-options)
 
+## Nudged elastic band
+
+`NEBOptimizer` evaluates one band as a fixed-width image batch, applies improved-tangent
+CI-NEB forces and whole-band FIRE on the GPU, and supports eager or whole-step CUDA Graph execution.
+
+```python
+from ase.io import read, write
+from fastmd import InferenceConfig, NEBOptimizer
+
+images = read("initial_band.traj", ":")  # Already interpolated; includes both endpoints.
+with NEBOptimizer(
+    model="chgnet_0_3_0", device="cuda", k=0.1, climb=True,
+    config=InferenceConfig(execution="whole_step", optimization_profile="generic"),
+) as optimizer:
+    result = optimizer.run(images, fmax=0.05, steps=250)
+write("final_band.traj", result.images)
+print(result.status, result.fmax, result.barrier_forward, result.barrier_reverse)
+```
+
+The first version supports one GPU, one band, a fixed fully periodic cell, identical
+atom ordering, no atomic constraints, and `method="improvedtangent"`. Endpoints stay
+fixed and input images are copied. Energies are total eV; unconverged barriers are estimates.
+eSEN, NequIP and SevenNet use private NEB adapters, preserving the caller's MD/relax adapter.
+NequIP requires an explicitly audited `fixed_shape=True` adapter.
+
+See the [NEB usage guide](docs/neb.md), [model-specific loading](docs/neb_extra_models.md),
+[Li migration workflow](examples/li_neb/README.md), and [Cu vacancy example](examples/cu_vacancy_neb/README.md).
+
 ## Supported models
 
 Checkpoint links point to official weights or model pages.
@@ -142,7 +171,8 @@ Checkpoint links point to official weights or model pages.
 | SevenNet | [sevennet_0](https://github.com/MDIL-SNU/SevenNet/blob/main/sevenn/pretrained_potentials/SevenNet_0__11Jul2024/checkpoint_sevennet_0.pth), [7net-0](https://github.com/MDIL-SNU/SevenNet/blob/main/sevenn/pretrained_potentials/SevenNet_0__11Jul2024/checkpoint_sevennet_0.pth) | `sevenn` |
 | ORB | [orb_v3](https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/orb-v3/orb-v3-conservative-inf-mpa-20250404.ckpt) | `orb-models` |
 | CHGNet | [chgnet_0_3_0](https://github.com/CederGroupHub/chgnet/blob/main/chgnet/pretrained/0.3.0/chgnet_0.3.0_e29f68s314m37.pth.tar) | `chgnet`; includes weights |
-| eSEN | [esen](https://huggingface.co/facebook/OMAT24#model-checkpoints) + `model_path` | Legacy fairchem; [separate environment](docs/esen.md) |
+| NequIP | `nequip` + local `.nequip.zip` or `.ckpt`; [fixed-shape NEB loading](docs/neb_extra_models.md#nequip) | `nequip` extra; separate compatible environment |
+| eSEN | [esen](https://huggingface.co/facebook/OMAT24#model-checkpoints) + `model_path` | Legacy fairchem; [separate environment](model-packages/qiwu/INSTALL.md) |
 
 For local weights, pass `model_path=...`; MACE and SevenNet also accept `model="mace"` and `model="sevennet"`
 respectively. A MACE `.model` path can be used as `model` directly. Loaded adapters can be reused via `model=`.

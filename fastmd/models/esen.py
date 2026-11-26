@@ -17,6 +17,7 @@ from types import MethodType
 import torch
 from torch import Tensor
 
+from fastmd.adapters.neb import NEBPrivateCopy
 from fastmd.adapters.patches import PatchRecord, apply_patches, revert_patches
 from fastmd.adapters.protocol import CapacityStep, CaptureContract, GraphBatch, PaddingRule, TopologySpec
 
@@ -250,6 +251,10 @@ class ESENAdapter:
     def reference_energies(self):
         return self.reference[1:].reshape(1,-1)
 
+    def neb_adapter(self):
+        """Return an independent NEB-only image-batching adapter."""
+        return _NEBESENAdapter.from_adapter(self)
+
     def isolated_atom_policy(self):
         return 'model'
 
@@ -282,6 +287,49 @@ class ESENAdapter:
         revert_patches(self._patches)
         b=self.module.backbone
         b.otf_graph,b.regress_forces,b.regress_stress=self._original_options
+
+
+class _NEBESENAdapter(NEBPrivateCopy, ESENAdapter):
+    def prepare(self, batch):
+        super().prepare(batch)
+        if batch.systems is None:
+            owners = torch.zeros(len(batch.species), dtype=torch.long, device=batch.species.device)
+            natoms = torch.tensor([batch.n_real], dtype=torch.long, device=batch.species.device)
+        else:
+            systems = batch.systems
+            owners = systems.system_of_row.long()
+            natoms = systems.atoms if systems.atoms is not None else systems.row_ptr[1:] - systems.row_ptr[:-1]
+        return ESENInput(batch, owners, natoms)
+
+    def system_batching(self):
+        return 'segments'
+
+    def node_energy(self, inputs, positions, cell):
+        b = inputs.batch
+        source, target = b.edge_index[:, 1].long(), b.edge_index[:, 0].long()
+        vectors = positions[source] - positions[target] + b.edge_image.to(positions.dtype) @ cell
+        distance = torch.linalg.vector_norm(vectors, dim=-1)
+        species = b.species.long()
+        graph = dict(edge_index=torch.stack((source, target)), edge_distance=distance, edge_distance_vec=vectors,
+                     node_offset=0, batch_full=inputs.owners, atomic_numbers_full=species)
+        data = dict(pos=positions, cell=cell[None], atomic_numbers=species, batch=inputs.owners,
+                    natoms=inputs.natoms, num_graphs=inputs.natoms.numel(), _fastmd_graph=graph)
+        hooks = []
+        try:
+            if b.padding is not None or b.systems is not None:
+                counts = torch.zeros_like(inputs.natoms).index_add(
+                    0, inputs.owners[target], (distance < self.module.backbone.cutoff).long())
+                has_edges = (counts > 0)[inputs.owners, None, None]
+                def preserve_empty(_module, args, output):
+                    return torch.where(has_edges, output, args[0])
+                hooks = [block.register_forward_hook(preserve_empty) for block in self.module.backbone.blocks]
+            embedding = self.module.backbone(data)['node_embedding']
+        finally:
+            for hook in hooks:
+                hook.remove()
+        energy = self.head.energy_block(embedding[:, 0, :]).reshape(-1)
+        return (energy * self.scale + self.reference[species] + self.mean / inputs.natoms[inputs.owners]
+                + positions.sum(dim=1) * 0. + cell.sum() * 0.)
 
 
 def check_load_options(model_dtype, optimization_profile, model_path):

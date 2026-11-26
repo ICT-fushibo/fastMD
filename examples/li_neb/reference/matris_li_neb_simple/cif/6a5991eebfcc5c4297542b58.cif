@@ -1,0 +1,31 @@
+data_image0
+_chemical_formula_structural       LiCSr2Cl2
+_chemical_formula_sum              "Li1 C1 Sr2 Cl2"
+_cell_length_a       3.9449458883265884
+_cell_length_b       3.9449458406087095
+_cell_length_c       10.181547443440879
+_cell_angle_alpha    90.00000072664515
+_cell_angle_beta     89.99999967010646
+_cell_angle_gamma    119.99999902967004
+
+_space_group_name_H-M_alt    "P 1"
+_space_group_IT_number       1
+
+loop_
+  _space_group_symop_operation_xyz
+  'x, y, z'
+
+loop_
+  _atom_site_type_symbol
+  _atom_site_label
+  _atom_site_symmetry_multiplicity
+  _atom_site_fract_x
+  _atom_site_fract_y
+  _atom_site_fract_z
+  _atom_site_occupancy
+  Li  Li1       1.0  1.4953690916608945e-08  2.6575829692922394e-08  0.5000000119856992  1.0000
+  C   C1        1.0  0.9999999588974221  0.9999999761518233  0.9999999745169729  1.0000
+  Sr  Sr1       1.0  0.6666666481193047  0.3333332690846983  0.8549947597399282  1.0000
+  Sr  Sr2       1.0  0.33333330712123765  0.6666666928992269  0.14500525911657525  1.0000
+  Cl  Cl1       1.0  0.6666666595345246  0.3333333396688974  0.36266679301619464  1.0000
+  Cl  Cl2       1.0  0.3333333778804443  0.666666656771812  0.6373332023116077  1.0000
